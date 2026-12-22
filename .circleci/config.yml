@@ -13,9 +13,14 @@ jobs:
             java -version
             sdkmanager --version
             set +o pipefail
-            yes | sdkmanager --licenses >/dev/null
+            yes | sdkmanager --channel=3 --licenses >/dev/null
             set -o pipefail
-            sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
+            sdkmanager --list --channel=3 > /tmp/sdk-packages.txt
+            grep -E "platforms;android-(37|Cinnamon)|build-tools;37|ndk;29\.0\.13113456|cmake;3\.31\.6" /tmp/sdk-packages.txt || true
+            sdkmanager --channel=3 "platforms;android-37"
+            sdkmanager --channel=3 "ndk;29.0.13113456" "cmake;3.31.6"
+            build_tools="$(awk -F"|" '$1 ~ /^[[:space:]]*build-tools;37\./ {gsub(/[[:space:]]/, "", $1); print $1}' /tmp/sdk-packages.txt | sort -Vu | tail -n 1)"
+            if [ -n "$build_tools" ]; then sdkmanager --channel=3 "$build_tools"; fi
             df -h
       - run:
           name: Assemble independently signed ARM64 APK
@@ -31,7 +36,9 @@ jobs:
             apk="$(find android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
             test -n "$apk"
             cp "$apk" /tmp/llmhub-output/LLM-Hub-arm64.apk
-            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose /tmp/llmhub-output/LLM-Hub-arm64.apk
+            signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+            test -n "$signer"
+            "$signer" verify --verbose /tmp/llmhub-output/LLM-Hub-arm64.apk
             cd /tmp/llmhub-output
             sha256sum LLM-Hub-arm64.apk > SHA256SUMS.txt
       - store_artifacts:
