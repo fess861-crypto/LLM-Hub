@@ -1,0 +1,47 @@
+version: 2.1
+
+jobs:
+  build-android-apk:
+    machine:
+      image: android:2026.12.1
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Install Android SDK and native toolchain
+          command: |
+            java -version
+            sdkmanager --version
+            set +o pipefail
+            yes | sdkmanager --licenses >/dev/null
+            set -o pipefail
+            sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
+            df -h
+      - run:
+          name: Assemble independently signed ARM64 APK
+          no_output_timeout: 30m
+          command: |
+            cd android
+            chmod +x gradlew
+            ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace
+      - run:
+          name: Verify APK and checksum
+          command: |
+            mkdir -p /tmp/llmhub-output
+            apk="$(find android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
+            test -n "$apk"
+            cp "$apk" /tmp/llmhub-output/LLM-Hub-arm64.apk
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose /tmp/llmhub-output/LLM-Hub-arm64.apk
+            cd /tmp/llmhub-output
+            sha256sum LLM-Hub-arm64.apk > SHA256SUMS.txt
+      - store_artifacts:
+          path: /tmp/llmhub-output
+          destination: llmhub-android
+
+workflows:
+  android-apk:
+    jobs:
+      - build-android-apk:
+          filters:
+            branches:
+              only: main
