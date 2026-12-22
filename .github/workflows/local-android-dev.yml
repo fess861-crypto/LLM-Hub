@@ -1,0 +1,73 @@
+name: Build LLM Hub Developer Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/local-android-dev.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llmhub-android-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install official Android command-line tools
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --location --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip" -o "$RUNNER_TEMP/android-tools.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/android-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+      - name: Install Android SDK and native toolchain
+        shell: bash
+        run: |
+          java -version
+          sdkmanager --version
+          set +o pipefail
+          yes | sdkmanager --channel=3 --licenses >/dev/null
+          set -o pipefail
+          sdkmanager --list --channel=3 > /tmp/sdk-packages.txt
+          grep -E 'platforms;android-(37|Cinnamon)|build-tools;37|ndk;29\.0\.13113456|cmake;3\.31\.6' /tmp/sdk-packages.txt || true
+          sdkmanager --channel=3 "platforms;android-37.0" "ndk;29.0.13113456" "cmake;3.31.6" "build-tools;37.0.0"
+          df -h
+      - name: Assemble local developer test APK
+        working-directory: android
+        run: |
+          printf 'sdk.dir=%s\nDEBUG_PREMIUM=true\n' "$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
+      - name: Verify APK and checksum
+        run: |
+          mkdir -p "$RUNNER_TEMP/llmhub-output"
+          apk="$(find android/app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)"
+          test -n "$apk"
+          cp "$apk" "$RUNNER_TEMP/llmhub-output/LLM-Hub-arm64-dev.apk"
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$signer"
+          "$signer" verify --verbose "$RUNNER_TEMP/llmhub-output/LLM-Hub-arm64-dev.apk"
+          cd "$RUNNER_TEMP/llmhub-output"
+          sha256sum LLM-Hub-arm64-dev.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LLM-Hub-arm64-dev
+          path: ${{ runner.temp }}/llmhub-output/
+          if-no-files-found: error
+          retention-days: 1
